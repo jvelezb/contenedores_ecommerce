@@ -47,6 +47,7 @@ Roles ──< Usuarios
 | 6 | Variables de entorno y configuración |
 | 7 | Construcciones multi-etapa y optimización |
 | 8 | Despliegue en AWS (ECS con Fargate) |
+| 9 | Seguridad en Docker |
 
 ---
 

@@ -1,138 +1,138 @@
-# Module 7: Multi-Stage Builds and Optimization
+# Módulo 7: Construcciones Multi-Etapa y Optimización
 
-## Objective
-Optimize Docker images for production using multi-stage builds, security practices, and size reduction.
-
----
-
-## Concepts
-
-- **Multi-stage builds**: Use multiple FROM statements to separate build and runtime
-- **Layer optimization**: Minimize layers and leverage caching
-- **Non-root user**: Run containers as unprivileged users
-- **Image size**: Smaller images = faster deploys, less attack surface
+## Objetivo
+Optimizar imágenes Docker para producción usando construcciones multi-etapa, prácticas de seguridad y reducción de tamaño.
 
 ---
 
-## Exercises
+## Conceptos
 
-### 7.1 — Compare Development vs Production Dockerfiles
+- **Construcciones multi-etapa**: Usar múltiples sentencias FROM para separar construcción y ejecución
+- **Optimización de capas**: Minimizar capas y aprovechar el caché
+- **Usuario sin privilegios**: Ejecutar contenedores como usuarios no-root
+- **Tamaño de imagen**: Imágenes más pequeñas = despliegues más rápidos, menor superficie de ataque
 
-Open both files side by side:
-- `backend/Dockerfile` (development)
-- `backend/Dockerfile.prod` (production)
+---
 
-**Questions**:
-1. How many stages does the production Dockerfile have?
-2. Why do we install dependencies in a separate stage?
-3. What is the `--prefix=/install` flag doing?
-4. Why do we create a non-root user?
-5. What's the difference between `--reload` (dev) and `--workers 4` (prod)?
+## Ejercicios
 
-### 7.2 — Build and Compare Image Sizes
+### 7.1 — Comparar Dockerfiles de Desarrollo vs Producción
+
+Abre ambos archivos lado a lado:
+- `backend/Dockerfile` (desarrollo)
+- `backend/Dockerfile.prod` (producción)
+
+**Preguntas**:
+1. ¿Cuántas etapas tiene el Dockerfile de producción?
+2. ¿Por qué instalamos dependencias en una etapa separada?
+3. ¿Qué hace el flag `--prefix=/install`?
+4. ¿Por qué creamos un usuario sin privilegios?
+5. ¿Cuál es la diferencia entre `--reload` (dev) y `--workers 4` (prod)?
+
+### 7.2 — Construir y Comparar Tamaños de Imagen
 
 ```bash
 cd backend
 
-# Build development image
+# Construir imagen de desarrollo
 docker build -t ecom-backend:dev .
 
-# Build production image
+# Construir imagen de producción
 docker build -t ecom-backend:prod -f Dockerfile.prod .
 
-# Compare sizes
+# Comparar tamaños
 docker images | grep ecom-backend
 ```
 
-**Question**: What is the size difference? Why?
+**Pregunta**: ¿Cuál es la diferencia de tamaño? ¿Por qué?
 
-### 7.3 — Verify Non-Root User
+### 7.3 — Verificar Usuario Sin Privilegios
 
 ```bash
-# Check who runs in the dev image
+# Verificar quién ejecuta en la imagen de dev
 docker run --rm ecom-backend:dev whoami
 
-# Check who runs in the prod image
+# Verificar quién ejecuta en la imagen de prod
 docker run --rm ecom-backend:prod whoami
 ```
 
-**Question**: Why is running as non-root important for security?
+**Pregunta**: ¿Por qué es importante ejecutar como no-root para la seguridad?
 
-### 7.4 — Inspect Image Layers
+### 7.4 — Inspeccionar Capas de la Imagen
 
 ```bash
-# See all layers in each image
+# Ver todas las capas de cada imagen
 docker history ecom-backend:dev
 docker history ecom-backend:prod
 ```
 
-**Question**: Which image has fewer layers? Why does that matter?
+**Pregunta**: ¿Qué imagen tiene menos capas? ¿Por qué importa?
 
-### 7.5 — Run the Production Stack
+### 7.5 — Ejecutar el Stack de Producción
 
 ```bash
-cd ..  # Back to project root
+cd ..  # Volver a la raíz del proyecto
 
-# Use the production compose file
+# Usar el archivo compose de producción
 docker compose -f docker-compose.prod.yml up --build -d
 
-# Verify it works
+# Verificar que funciona
 curl http://localhost/api/health
 ```
 
-### 7.6 — Optimization Techniques Summary
+### 7.6 — Resumen de Técnicas de Optimización
 
-Try these optimizations on the development Dockerfile:
+Prueba estas optimizaciones en el Dockerfile de desarrollo:
 
-1. **Combine RUN commands** to reduce layers:
+1. **Combinar comandos RUN** para reducir capas:
 ```dockerfile
-# Before (2 layers)
+# Antes (2 capas)
 RUN apt-get update
 RUN apt-get install -y curl
 
-# After (1 layer)
+# Después (1 capa)
 RUN apt-get update && apt-get install -y curl && rm -rf /var/lib/apt/lists/*
 ```
 
-2. **Order instructions by change frequency**:
-   - Least changing (base image, system deps) at the top
-   - Most changing (application code) at the bottom
+2. **Ordenar instrucciones por frecuencia de cambio**:
+   - Lo que menos cambia (imagen base, deps del sistema) arriba
+   - Lo que más cambia (código de la aplicación) abajo
 
-3. **Use specific image tags** (not `latest`):
+3. **Usar tags específicos de imagen** (no `latest`):
 ```dockerfile
-# Bad
+# Mal
 FROM python:latest
 
-# Good
+# Bien
 FROM python:3.12-slim
 ```
 
-### 7.7 — Security Scan (Bonus)
+### 7.7 — Escaneo de Seguridad (Bonus)
 
 ```bash
-# Use Docker Scout to scan for vulnerabilities
-docker scout cves task-backend:prod
+# Usar Docker Scout para escanear vulnerabilidades
+docker scout cves ecom-backend:prod
 ```
 
 ---
 
-## Optimization Checklist
+## Lista de Verificación de Optimización
 
-- [ ] Use slim/alpine base images
-- [ ] Multi-stage builds to separate build and runtime
-- [ ] Copy dependency files before source code (layer caching)
-- [ ] Use `--no-cache-dir` with pip
-- [ ] Run as non-root user
-- [ ] Use `.dockerignore` to exclude unnecessary files
-- [ ] Pin specific image versions
-- [ ] Minimize the number of layers
+- [ ] Usar imágenes base slim/alpine
+- [ ] Construcciones multi-etapa para separar build y runtime
+- [ ] Copiar archivos de dependencias antes del código fuente (caché de capas)
+- [ ] Usar `--no-cache-dir` con pip
+- [ ] Ejecutar como usuario sin privilegios
+- [ ] Usar `.dockerignore` para excluir archivos innecesarios
+- [ ] Fijar versiones específicas de imágenes
+- [ ] Minimizar el número de capas
 
 ---
 
-## Checkpoint
-You should be able to:
-- [ ] Write a multi-stage Dockerfile
-- [ ] Reduce image size significantly
-- [ ] Run containers as non-root users
-- [ ] Explain layer caching optimization
-- [ ] Compare dev vs prod Docker configurations
+## Verificación
+Deberías poder:
+- [ ] Escribir un Dockerfile multi-etapa
+- [ ] Reducir significativamente el tamaño de la imagen
+- [ ] Ejecutar contenedores como usuarios sin privilegios
+- [ ] Explicar la optimización de caché de capas
+- [ ] Comparar configuraciones Docker de dev vs prod

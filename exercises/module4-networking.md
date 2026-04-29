@@ -1,70 +1,71 @@
-# Module 4: Docker Networking
+# Módulo 4: Redes en Docker
 
-## Objective
-Understand how containers communicate with each other and the outside world.
-
----
-
-## Concepts
-
-- **Bridge network**: Default network; containers can communicate by name
-- **Host network**: Container shares the host's network stack
-- **DNS resolution**: Docker Compose creates a DNS entry for each service name
-- **Reverse proxy**: Nginx forwards `/api` requests to the backend
+## Objetivo
+Entender cómo los contenedores se comunican entre sí y con el mundo exterior.
 
 ---
 
-## Exercises
+## Conceptos
 
-### 4.1 — Inspect the Default Network
+- **Red bridge**: Red por defecto; los contenedores pueden comunicarse por nombre
+- **Red host**: El contenedor comparte la pila de red del host
+- **Resolución DNS**: Docker Compose crea una entrada DNS para cada nombre de servicio
+- **Proxy reverso**: Nginx reenvía las peticiones `/api` al backend
+- **host.docker.internal**: Nombre especial que resuelve a la IP del host
+
+---
+
+## Ejercicios
+
+### 4.1 — Inspeccionar la Red por Defecto
 
 ```bash
-# Start the app
+# Iniciar la aplicación
 docker compose up -d
 
-# List networks
+# Listar redes
 docker network ls
 
-# Find the compose network (usually <project>_default)
+# Encontrar la red de compose (normalmente <proyecto>_default)
 docker network inspect docker-workshop_default
 ```
 
-**Question**: Which containers are connected to this network? What IPs do they have?
+**Pregunta**: ¿Qué contenedores están conectados a esta red? ¿Qué IPs tienen?
 
-### 4.2 — Test Container-to-Container Communication
+### 4.2 — Probar Comunicación entre Contenedores
 
 ```bash
-# Get a shell in the backend container
+# Obtener una terminal en el contenedor backend
 docker compose exec backend bash
 
-# Inside the container, try reaching the database by service name
-python -c "import socket; print(socket.gethostbyname('db'))"
-
-# Try reaching the frontend
+# Dentro del contenedor, intenta resolver el frontend
 python -c "import socket; print(socket.gethostbyname('frontend'))"
+
+# Intenta resolver host.docker.internal (tu máquina host)
+python -c "import socket; print(socket.gethostbyname('host.docker.internal'))"
 
 exit
 ```
 
-**Question**: How does the backend resolve `db` to an IP address?
+**Pregunta**: ¿Cómo resuelve el backend `host.docker.internal` a una IP?
 
-### 4.3 — Test MySQL Connectivity Between Containers
+### 4.3 — Probar Conectividad con MySQL Externo
 
 ```bash
-# From the backend container, connect to MySQL
+# Desde el contenedor backend, conectar a MySQL en el host
 docker compose exec backend python -c "
 import pymysql
-conn = pymysql.connect(host='db', user='ecomuser', password='ecompass', database='ecommerce_practica')
+conn = pymysql.connect(host='host.docker.internal', user='root', password='TuPassword', database='ecommerce_practica')
 cursor = conn.cursor()
 cursor.execute('SELECT COUNT(*) FROM Productos')
-print(f'Products in DB: {cursor.fetchone()[0]}')
+print(f'Productos en BD: {cursor.fetchone()[0]}')
 conn.close()
 "
 ```
 
-### 4.4 — Understand the Nginx Reverse Proxy
+### 4.4 — Entender el Proxy Reverso de Nginx
 
-Open `frontend/nginx.conf`:
+Abre `frontend/nginx.conf`:
 
 ```nginx
 location /api/ {
@@ -72,35 +73,35 @@ location /api/ {
 }
 ```
 
-**Questions**: 
-- Why does Nginx use `backend` as the hostname?
-- Why don't we expose port 5000 to the public in production?
-- What is the benefit of this reverse proxy pattern?
+**Preguntas**:
+- ¿Por qué Nginx usa `backend` como nombre de host?
+- ¿Por qué no exponemos el puerto 5000 al público en producción?
+- ¿Cuál es el beneficio del patrón de proxy reverso?
 
-### 4.5 — Test Network Isolation
+### 4.5 — Probar Aislamiento de Red
 
 ```bash
-# Create a custom network
-docker network create isolated-net
+# Crear una red personalizada
+docker network create red-aislada
 
-# Run a container on the isolated network
-docker run -d --name isolated --network isolated-net nginx:latest
+# Ejecutar un contenedor en la red aislada
+docker run -d --name aislado --network red-aislada nginx:latest
 
-# Try to reach it from the compose network
-docker compose exec backend bash -c "python -c \"import socket; socket.gethostbyname('isolated')\"" 2>&1 || echo "Cannot reach!"
+# Intentar alcanzarlo desde la red de compose
+docker compose exec backend bash -c "python -c \"import socket; socket.gethostbyname('aislado')\"" 2>&1 || echo "¡No se puede alcanzar!"
 ```
 
-**Question**: Why can't the backend reach the isolated container?
+**Pregunta**: ¿Por qué el backend no puede alcanzar el contenedor aislado?
 
 ```bash
-# Clean up
-docker stop isolated && docker rm isolated
-docker network rm isolated-net
+# Limpiar
+docker stop aislado && docker rm aislado
+docker network rm red-aislada
 ```
 
 ### 4.6 — Expose vs Ports
 
-In `docker-compose.yml`, change the backend to use `expose` instead of `ports`:
+En `docker-compose.yml`, cambia el backend para usar `expose` en vez de `ports`:
 
 ```yaml
 backend:
@@ -110,27 +111,27 @@ backend:
     - "5000"
 ```
 
-**Question**: Can you still access http://localhost:5000 from your browser? 
-Can the frontend container still reach the backend? Why?
+**Pregunta**: ¿Puedes acceder a http://localhost:5000 desde tu navegador?
+¿El contenedor frontend aún puede alcanzar el backend? ¿Por qué?
 
-(Revert the change after testing)
-
----
-
-## Network Types Summary
-
-| Type | Use Case | Container-to-Container | Host Access |
-|------|----------|----------------------|-------------|
-| bridge | Default, most apps | By service name | Via port mapping |
-| host | Performance-critical | Via localhost | Direct |
-| none | Security isolation | No networking | No |
+(Revierte el cambio después de probar)
 
 ---
 
-## Checkpoint
-You should be able to:
-- [ ] Explain how Docker DNS resolution works
-- [ ] Inspect Docker networks
-- [ ] Understand the difference between `ports` and `expose`
-- [ ] Explain the reverse proxy pattern
-- [ ] Test connectivity between containers
+## Resumen de Tipos de Red
+
+| Tipo | Caso de uso | Contenedor a Contenedor | Acceso del Host |
+|------|-------------|------------------------|-----------------|
+| bridge | Por defecto, la mayoría de apps | Por nombre de servicio | Vía mapeo de puertos |
+| host | Rendimiento crítico | Vía localhost | Directo |
+| none | Aislamiento de seguridad | Sin red | No |
+
+---
+
+## Verificación
+Deberías poder:
+- [ ] Explicar cómo funciona la resolución DNS de Docker
+- [ ] Inspeccionar redes de Docker
+- [ ] Entender la diferencia entre `ports` y `expose`
+- [ ] Explicar el patrón de proxy reverso
+- [ ] Probar conectividad entre contenedores

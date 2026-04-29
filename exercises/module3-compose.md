@@ -1,73 +1,71 @@
-# Module 3: Multi-Container Apps with Docker Compose
+# Módulo 3: Aplicaciones Multi-Contenedor con Docker Compose
 
-## Objective
-Use Docker Compose to orchestrate the 3-tier e-commerce application (frontend + backend + MySQL database).
-
----
-
-## Concepts
-
-- **Docker Compose**: Tool for defining and running multi-container applications
-- **Services**: Each container in the compose file
-- **depends_on**: Defines startup order between services
-- **Healthcheck**: Verifies a service is ready before dependents start
-- **Init scripts**: MySQL auto-executes `.sql` files in `/docker-entrypoint-initdb.d/`
+## Objetivo
+Usar Docker Compose para orquestar la aplicación e-commerce (frontend + backend + base de datos externa MySQL).
 
 ---
 
-## Exercises
+## Conceptos
 
-### 3.1 — Examine docker-compose.yml
+- **Docker Compose**: Herramienta para definir y ejecutar aplicaciones multi-contenedor
+- **Servicios**: Cada contenedor en el archivo compose
+- **depends_on**: Define el orden de inicio entre servicios
+- **extra_hosts**: Permite que los contenedores accedan al host (para la BD externa)
 
-Open `docker-compose.yml` in the project root. Identify:
+---
 
-1. How many services are defined?
-2. What image does the database use?
-3. How does the backend know to wait for the database?
-4. How is the SQL schema loaded into MySQL automatically?
-5. What ports are exposed to the host?
+## Ejercicios
 
-### 3.2 — Start the Full Application
+### 3.1 — Examinar docker-compose.yml
+
+Abre `docker-compose.yml` en la raíz del proyecto. Identifica:
+
+1. ¿Cuántos servicios están definidos?
+2. ¿Cómo se conecta el backend a la base de datos externa?
+3. ¿Qué hace `extra_hosts` con `host.docker.internal`?
+4. ¿Qué puertos están expuestos al host?
+
+### 3.2 — Iniciar la Aplicación Completa
 
 ```bash
-# From the project root
+# Desde la raíz del proyecto
 cp .env.example .env
+# Edita .env con tus credenciales reales de MySQL
 
-# Build and start all services
+# Construir e iniciar todos los servicios
 docker compose up --build
 ```
 
-Watch the logs. You'll see MySQL initializing the schema, then the backend connecting.
-Open http://localhost in your browser — the e-commerce dashboard should be working!
+Observa los logs. Verás el backend conectándose a la base de datos.
+Abre http://localhost en tu navegador — ¡el dashboard del e-commerce debería funcionar!
 
-### 3.3 — Test the Application
+### 3.3 — Probar la Aplicación
 
-1. Browse the Dashboard — check stats (products, customers, orders, revenue)
-2. Go to Productos — filter by brand, search by name
-3. Check Pedidos — see orders with status badges
-4. Browse Clientes, Facturas, and Pagos
+1. Navega el Dashboard — revisa estadísticas (productos, clientes, pedidos, ingresos)
+2. Ve a Productos — filtra por marca, busca por nombre
+3. Revisa Pedidos — ve los pedidos con badges de estado
+4. Navega Clientes, Facturas y Pagos
 
-### 3.4 — Explore Running Services
+### 3.4 — Explorar los Servicios en Ejecución
 
 ```bash
-# In another terminal
+# En otra terminal
 docker compose ps
 
-# View logs for a specific service
+# Ver logs de un servicio específico
 docker compose logs backend
-docker compose logs db
 
-# Connect to MySQL directly
-docker compose exec db mysql -u ecomuser -pecompass ecommerce_practica -e "SHOW TABLES;"
+# Conectar a MySQL directamente (en tu host)
+mysql -u root -p ecommerce_practica -e "SHOW TABLES;"
 ```
 
-### 3.5 — Query the Database
+### 3.5 — Consultar la Base de Datos
 
 ```bash
-# Get a MySQL shell
-docker compose exec db mysql -u ecomuser -pecompass ecommerce_practica
+# Conectar a MySQL en tu host
+mysql -u root -p ecommerce_practica
 
-# Inside MySQL:
+# Dentro de MySQL:
 SELECT COUNT(*) FROM Productos;
 SELECT nombre, precio, stock FROM Productos WHERE stock < 15;
 SELECT c.nombre, COUNT(p.id_pedido) as total_pedidos
@@ -76,47 +74,44 @@ SELECT c.nombre, COUNT(p.id_pedido) as total_pedidos
 EXIT;
 ```
 
-### 3.6 — Service Management
+### 3.6 — Gestión de Servicios
 
 ```bash
-# Stop all services
+# Detener todos los servicios
 docker compose stop
 
-# Start them again (without rebuilding)
+# Iniciarlos de nuevo (sin reconstruir)
 docker compose start
 
-# Restart just the backend
+# Reiniciar solo el backend
 docker compose restart backend
 
-# Tear everything down (stops and removes containers)
+# Destruir todo (detiene y elimina contenedores)
 docker compose down
 ```
 
 ---
 
-## docker-compose.yml Anatomy
+## Anatomía de docker-compose.yml
 
 ```yaml
-services:        # Define your containers
-  service_name:
-    image:       # Use a pre-built image
-    build:       # Or build from a Dockerfile
-    ports:       # Map host:container ports
-    environment: # Set environment variables
-    volumes:     # Mount files/directories
-    depends_on:  # Startup dependencies
-    healthcheck: # Health verification
-
-volumes:         # Named volumes for persistence
+services:        # Define tus contenedores
+  nombre_servicio:
+    image:       # Usar una imagen pre-construida
+    build:       # O construir desde un Dockerfile
+    ports:       # Mapear puertos host:contenedor
+    environment: # Establecer variables de entorno
+    volumes:     # Montar archivos/directorios
+    depends_on:  # Dependencias de inicio
+    extra_hosts: # Mapeo de hosts adicionales
 ```
 
 ---
 
-## Checkpoint
-You should be able to:
-- [ ] Write a docker-compose.yml from scratch
-- [ ] Start, stop, and manage multi-container apps
-- [ ] View logs for individual services
-- [ ] Connect to MySQL inside a container
-- [ ] Understand service dependencies and health checks
-- [ ] Understand how init scripts populate the database
+## Verificación
+Deberías poder:
+- [ ] Escribir un docker-compose.yml desde cero
+- [ ] Iniciar, detener y gestionar aplicaciones multi-contenedor
+- [ ] Ver logs de servicios individuales
+- [ ] Conectar a MySQL desde el host
+- [ ] Entender las dependencias entre servicios

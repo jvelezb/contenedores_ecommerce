@@ -1,80 +1,80 @@
-# Module 2: Building the Backend Container
+# Módulo 2: Construir el Contenedor del Backend
 
-## Objective
-Write a Dockerfile for the Python FastAPI backend and understand each instruction.
-
----
-
-## Concepts
-
-- **FROM**: Sets the base image
-- **WORKDIR**: Sets the working directory inside the container
-- **COPY**: Copies files from host to container
-- **RUN**: Executes a command during build
-- **EXPOSE**: Documents which port the container listens on
-- **CMD**: Default command when the container starts
+## Objetivo
+Escribir un Dockerfile para el backend Python FastAPI y entender cada instrucción.
 
 ---
 
-## Exercises
+## Conceptos
 
-### 2.1 — Examine the Dockerfile
+- **FROM**: Establece la imagen base
+- **WORKDIR**: Establece el directorio de trabajo dentro del contenedor
+- **COPY**: Copia archivos del host al contenedor
+- **RUN**: Ejecuta un comando durante la construcción
+- **EXPOSE**: Documenta qué puerto escucha el contenedor
+- **CMD**: Comando por defecto cuando el contenedor inicia
 
-Open `backend/Dockerfile` and read each comment. Answer:
+---
 
-1. Why do we use `python:3.12-slim` instead of `python:3.12`?
-2. Why do we copy `requirements.txt` before copying the rest of the code?
-3. What does `--no-cache-dir` do in the pip install command?
-4. What does `--reload` do in the Uvicorn command?
+## Ejercicios
 
-### 2.2 — Build the Image
+### 2.1 — Examinar el Dockerfile
+
+Abre `backend/Dockerfile` y lee cada comentario. Responde:
+
+1. ¿Por qué usamos `python:3.12-slim` en vez de `python:3.12`?
+2. ¿Por qué copiamos `requirements.txt` antes de copiar el resto del código?
+3. ¿Qué hace `--no-cache-dir` en el comando pip install?
+4. ¿Qué hace `--reload` en el comando de Uvicorn?
+
+### 2.2 — Construir la Imagen
 
 ```bash
 cd backend
 
-# Build the image and tag it
+# Construir la imagen y etiquetarla
 docker build -t ecom-backend:v1 .
 
-# List images to see it
+# Listar imágenes para verla
 docker images | grep ecom-backend
 ```
 
-**Question**: How large is the image? Note this for comparison in Module 7.
+**Pregunta**: ¿Cuánto pesa la imagen? Anota esto para comparar en el Módulo 7.
 
-### 2.3 — Run the Backend (It Will Fail!)
+### 2.3 — Ejecutar el Backend (¡Va a fallar!)
 
 ```bash
 docker run -p 5000:5000 ecom-backend:v1
 ```
 
-**Question**: Why does it fail? (Hint: it needs a database)
+**Pregunta**: ¿Por qué falla? (Pista: necesita una base de datos)
 
-### 2.4 — Run with Environment Variable Override
+### 2.4 — Ejecutar con Variable de Entorno
 
 ```bash
-# For now, let's just verify the container starts
-# We'll use SQLite temporarily
+# Por ahora, verifiquemos que el contenedor inicia
+# Usaremos SQLite temporalmente
 docker run -p 5000:5000 \
   -e DATABASE_URL=sqlite:///tmp/test.db \
   ecom-backend:v1
 ```
 
-Open http://localhost:5000/api/health — you should see `{"status":"healthy","database":"mysql","framework":"fastapi"}`
+Abre http://localhost:5000/api/health — deberías ver `{"status":"healthy","database":"mysql","framework":"fastapi"}`
 
-FastAPI also auto-generates interactive API docs:
+FastAPI también genera documentación interactiva automáticamente:
 - Swagger UI: http://localhost:5000/docs
 - ReDoc: http://localhost:5000/redoc
 
-### 2.5 — Explore the Running Container
+### 2.5 — Explorar el Contenedor en Ejecución
 
 ```bash
-# In another terminal, find the container
+# En otra terminal, encuentra el contenedor
 docker ps
 
-# Get a shell inside the running container
+# Obtener una terminal dentro del contenedor
 docker exec -it <container_id> bash
 
-# Inside the container:
+# Dentro del contenedor:
 ls /app
 pip list
 python --version
@@ -82,44 +82,44 @@ cat /etc/os-release
 exit
 ```
 
-### 2.6 — Layer Caching Experiment
+### 2.6 — Experimento de Caché de Capas
 
 ```bash
-# Modify app/routes.py (add a comment)
-# Rebuild the image
+# Modifica app/routes.py (agrega un comentario)
+# Reconstruye la imagen
 docker build -t ecom-backend:v2 .
 ```
 
-**Question**: Which steps were cached? Which were re-executed?
-Now try modifying `requirements.txt` and rebuild. What happens?
+**Pregunta**: ¿Qué pasos se cachearon? ¿Cuáles se re-ejecutaron?
+Ahora modifica `requirements.txt` y reconstruye. ¿Qué pasa?
 
-### 2.7 — The .dockerignore File
+### 2.7 — El Archivo .dockerignore
 
-Open `backend/.dockerignore`. 
+Abre `backend/.dockerignore`.
 
-**Question**: Why do we exclude `__pycache__`, `.git`, and `.venv`?
-
----
-
-## Key Dockerfile Instructions
-
-| Instruction | Purpose |
-|-------------|---------|
-| `FROM` | Base image |
-| `WORKDIR` | Set working directory |
-| `COPY` | Copy files into image |
-| `RUN` | Execute build command |
-| `EXPOSE` | Document port |
-| `CMD` | Default run command |
-| `ENV` | Set environment variable |
-| `ARG` | Build-time variable |
+**Pregunta**: ¿Por qué excluimos `__pycache__`, `.git` y `.venv`?
 
 ---
 
-## Checkpoint
-You should be able to:
-- [ ] Write a Dockerfile from scratch
-- [ ] Build and tag an image
-- [ ] Understand layer caching
-- [ ] Use `docker exec` to inspect a running container
-- [ ] Explain each Dockerfile instruction
+## Instrucciones Clave del Dockerfile
+
+| Instrucción | Propósito |
+|-------------|-----------|
+| `FROM` | Imagen base |
+| `WORKDIR` | Establecer directorio de trabajo |
+| `COPY` | Copiar archivos a la imagen |
+| `RUN` | Ejecutar comando de construcción |
+| `EXPOSE` | Documentar puerto |
+| `CMD` | Comando de ejecución por defecto |
+| `ENV` | Establecer variable de entorno |
+| `ARG` | Variable de tiempo de construcción |
+
+---
+
+## Verificación
+Deberías poder:
+- [ ] Escribir un Dockerfile desde cero
+- [ ] Construir y etiquetar una imagen
+- [ ] Entender el caché de capas
+- [ ] Usar `docker exec` para inspeccionar un contenedor en ejecución
+- [ ] Explicar cada instrucción del Dockerfile

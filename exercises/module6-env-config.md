@@ -1,115 +1,110 @@
-# Module 6: Environment Variables and Configuration
+# Módulo 6: Variables de Entorno y Configuración
 
-## Objective
-Learn how to configure containers using environment variables and .env files.
-
----
-
-## Concepts
-
-- **Environment variables**: Key-value pairs passed to containers at runtime
-- **.env file**: File containing environment variables, loaded by Docker Compose
-- **Variable substitution**: Using `${VAR:-default}` syntax in compose files
-- **Secrets management**: Keeping sensitive data out of images
+## Objetivo
+Aprender a configurar contenedores usando variables de entorno y archivos .env.
 
 ---
 
-## Exercises
+## Conceptos
 
-### 6.1 — Examine Current Configuration
+- **Variables de entorno**: Pares clave-valor pasados a los contenedores en tiempo de ejecución
+- **Archivo .env**: Archivo con variables de entorno, cargado por Docker Compose
+- **Sustitución de variables**: Usar la sintaxis `${VAR:-default}` en archivos compose
+- **Gestión de secretos**: Mantener datos sensibles fuera de las imágenes
 
-Trace how environment variables flow through the application:
+---
 
-1. `.env.example` defines the variables (`MYSQL_USER`, `MYSQL_PASSWORD`, etc.)
-2. `docker-compose.yml` references them with `${VAR:-default}` syntax
-3. MySQL uses `MYSQL_DATABASE`, `MYSQL_USER`, `MYSQL_PASSWORD` to create the DB
-4. `backend/app/config.py` reads `DATABASE_URL` with `os.environ.get()`
+## Ejercicios
 
-**Question**: Trace the `DATABASE_URL` from `.env` → `docker-compose.yml` → Python code.
+### 6.1 — Examinar la Configuración Actual
 
-### 6.2 — Change Database Credentials
+Traza cómo fluyen las variables de entorno a través de la aplicación:
+
+1. `.env.example` define las variables (`DATABASE_URL`)
+2. `docker-compose.yml` las referencia con `${DATABASE_URL}`
+3. `backend/app/config.py` las lee con `os.environ.get()`
+
+**Pregunta**: Traza el `DATABASE_URL` desde `.env` → `docker-compose.yml` → código Python.
+
+### 6.2 — Cambiar la Conexión a la Base de Datos
 
 ```bash
-# Edit .env
-MYSQL_ROOT_PASSWORD=newrootpass
-MYSQL_DATABASE=ecommerce_practica
-MYSQL_USER=student
-MYSQL_PASSWORD=securepass123
+# Edita .env para apuntar a otra base de datos
+DATABASE_URL=mysql+pymysql://otro_usuario:otra_pass@host.docker.internal:3306/otra_bd?charset=utf8mb4
 
-# Recreate the services (need -v to reinitialize MySQL with new credentials)
-docker compose down -v
+# Recrear los servicios
+docker compose down
 docker compose up --build -d
 ```
 
-Verify the backend connects with the new credentials.
+Verifica que el backend se conecta con las nuevas credenciales.
 
-### 6.3 — Override Variables at Runtime
+### 6.3 — Sobreescribir Variables en Tiempo de Ejecución
 
 ```bash
-# Override a single variable
-MYSQL_PASSWORD=override123 docker compose up -d
+# Sobreescribir una variable
+DATABASE_URL=sqlite:///tmp/test.db docker compose up -d
 ```
 
-### 6.4 — Inspect Environment Inside a Container
+### 6.4 — Inspeccionar el Entorno Dentro de un Contenedor
 
 ```bash
 docker compose exec backend env | sort
-docker compose exec db env | grep MYSQL
+docker compose exec backend env | grep DATABASE
 ```
 
-### 6.5 — Security: What NOT to Do
+### 6.5 — Seguridad: Lo que NO Debes Hacer
 
 ```dockerfile
-# BAD: Never put secrets in the Dockerfile!
-# ENV MYSQL_PASSWORD=mysecretpassword
+# MAL: ¡Nunca pongas secretos en el Dockerfile!
+# ENV DATABASE_URL=mysql+pymysql://root:mipassword@host/db
 
-# BAD: Never put secrets in the image layers!
+# MAL: ¡Nunca pongas secretos en las capas de la imagen!
 # COPY .env /app/.env
 ```
 
-**Question**: Why are these dangerous?
+**Pregunta**: ¿Por qué son peligrosos estos ejemplos?
 
 ```bash
-# Anyone can see image layers
+# Cualquiera puede ver las capas de la imagen
 docker history ecom-backend:v1
 ```
 
-### 6.6 — Multiple Environment Files
+### 6.6 — Múltiples Archivos de Entorno
 
-Create a `docker-compose.override.yml` for local development:
+Crea un `docker-compose.override.yml` para desarrollo local:
 
 ```yaml
 # docker-compose.override.yml
 services:
   backend:
     environment:
-      FLASK_DEBUG: "1"
-      FLASK_ENV: development
+      FASTAPI_DEBUG: "1"
 ```
 
 ```bash
-# Docker Compose automatically merges override files
+# Docker Compose fusiona automáticamente los archivos override
 docker compose up -d
-docker compose exec backend env | grep FLASK
+docker compose exec backend env | grep FASTAPI
 ```
 
 ---
 
-## Best Practices
+## Mejores Prácticas
 
-| Do | Don't |
-|----|-------|
-| Use `.env` files for local dev | Commit `.env` to git |
-| Use `${VAR:-default}` for defaults | Hardcode secrets in Dockerfiles |
-| Pass secrets at runtime | Bake secrets into images |
-| Use different `.env` per environment | Share production credentials |
+| Hacer | No hacer |
+|-------|----------|
+| Usar archivos `.env` para desarrollo local | Subir `.env` a git |
+| Usar `${VAR:-default}` para valores por defecto | Poner secretos en Dockerfiles |
+| Pasar secretos en tiempo de ejecución | Incluir secretos en las imágenes |
+| Usar diferentes `.env` por ambiente | Compartir credenciales de producción |
 
 ---
 
-## Checkpoint
-You should be able to:
-- [ ] Configure containers with environment variables
-- [ ] Use .env files with Docker Compose
-- [ ] Override variables at runtime
-- [ ] Explain why secrets should never be in Docker images
-- [ ] Understand how MySQL uses env vars for initialization
+## Verificación
+Deberías poder:
+- [ ] Configurar contenedores con variables de entorno
+- [ ] Usar archivos .env con Docker Compose
+- [ ] Sobreescribir variables en tiempo de ejecución
+- [ ] Explicar por qué los secretos nunca deben estar en imágenes Docker
+- [ ] Entender cómo MySQL usa variables de entorno para inicialización

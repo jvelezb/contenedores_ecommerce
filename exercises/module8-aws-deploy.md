@@ -1,22 +1,22 @@
-# Module 8: Deploying to AWS
+# Módulo 8: Despliegue en AWS
 
-## Objective
-Deploy the 3-tier application to AWS using Amazon ECS with Fargate.
+## Objetivo
+Desplegar la aplicación de 3 capas en AWS usando Amazon ECS con Fargate.
 
 ---
 
-## Architecture on AWS
+## Arquitectura en AWS
 
 ```
                     ┌──────────────────────────────────────────┐
-                    │              AWS Cloud                     │
+                    │              Nube de AWS                   │
                     │                                            │
 Internet ──▶ [ ALB ] ──▶ ┌─────────────────────────────┐       │
-                    │     │     ECS Cluster (Fargate)    │       │
+                    │     │   Clúster ECS (Fargate)      │       │
                     │     │                               │       │
                     │     │  ┌──────────┐  ┌──────────┐  │       │
                     │     │  │ Frontend │  │ Backend  │  │       │
-                    │     │  │  (Nginx) │  │ (Flask)  │  │       │
+                    │     │  │  (Nginx) │  │(FastAPI) │  │       │
                     │     │  └──────────┘  └────┬─────┘  │       │
                     │     │                      │        │       │
                     │     └──────────────────────┼────────┘       │
@@ -26,58 +26,58 @@ Internet ──▶ [ ALB ] ──▶ ┌─────────────�
                     └──────────────────────────────────────────┘
 ```
 
-## Prerequisites
+## Prerrequisitos
 
-- AWS CLI installed and configured
-- An AWS account with permissions for ECR, ECS, RDS, VPC, ALB
-- Docker running locally
+- AWS CLI instalado y configurado
+- Una cuenta de AWS con permisos para ECR, ECS, RDS, VPC, ALB
+- Docker ejecutándose localmente
 
 ---
 
-## Exercises
+## Ejercicios
 
-### 8.1 — Create an ECR Repository
+### 8.1 — Crear un Repositorio ECR
 
-Amazon ECR (Elastic Container Registry) stores your Docker images.
+Amazon ECR (Elastic Container Registry) almacena tus imágenes Docker.
 
 ```bash
-# Set your region
+# Establecer tu región
 export AWS_REGION=us-east-1
 
-# Create repositories for frontend and backend
+# Crear repositorios para frontend y backend
 aws ecr create-repository --repository-name workshop/frontend --region $AWS_REGION
 aws ecr create-repository --repository-name workshop/backend --region $AWS_REGION
 
-# Get the registry URI
+# Obtener la URI del registro
 export ECR_URI=$(aws sts get-caller-identity --query Account --output text).dkr.ecr.$AWS_REGION.amazonaws.com
 echo "ECR URI: $ECR_URI"
 ```
 
-### 8.2 — Build and Push Images
+### 8.2 — Construir y Subir Imágenes
 
 ```bash
-# Authenticate Docker with ECR
+# Autenticar Docker con ECR
 aws ecr get-login-password --region $AWS_REGION | \
   docker login --username AWS --password-stdin $ECR_URI
 
-# Build production images
+# Construir imágenes de producción
 docker build -t $ECR_URI/workshop/backend:latest -f backend/Dockerfile.prod backend/
 docker build -t $ECR_URI/workshop/frontend:latest frontend/
 
-# Push to ECR
+# Subir a ECR
 docker push $ECR_URI/workshop/backend:latest
 docker push $ECR_URI/workshop/frontend:latest
 ```
 
-### 8.3 — Create the Database (RDS)
+### 8.3 — Crear la Base de Datos (RDS)
 
 ```bash
-# Create a security group for RDS
+# Crear un grupo de seguridad para RDS
 aws ec2 create-security-group \
   --group-name workshop-db-sg \
-  --description "Security group for workshop database"
+  --description "Grupo de seguridad para la base de datos del taller"
 
-# Create the RDS MySQL instance
+# Crear la instancia RDS MySQL
 aws rds create-db-instance \
   --db-instance-identifier workshop-db \
   --db-instance-class db.t3.micro \
@@ -90,25 +90,25 @@ aws rds create-db-instance \
   --no-publicly-accessible
 ```
 
-**Note**: In production, use AWS Secrets Manager for credentials.
-After RDS is ready, load the schema:
+**Nota**: En producción, usa AWS Secrets Manager para las credenciales.
+Después de que RDS esté listo, carga el esquema:
 ```bash
 mysql -h <RDS_ENDPOINT> -u ecomuser -pecompass123 ecommerce_practica < database/ecommerce_practica.sql
 ```
 
-### 8.4 — Create the ECS Cluster
+### 8.4 — Crear el Clúster ECS
 
 ```bash
-# Create an ECS cluster with Fargate
+# Crear un clúster ECS con Fargate
 aws ecs create-cluster --cluster-name workshop-cluster
 
-# Verify
+# Verificar
 aws ecs describe-clusters --clusters workshop-cluster
 ```
 
-### 8.5 — Create Task Definitions
+### 8.5 — Crear Definiciones de Tareas
 
-Create `aws/backend-task-def.json`:
+Crea el archivo `aws/backend-task-def.json`:
 
 ```json
 {
@@ -147,20 +147,20 @@ Create `aws/backend-task-def.json`:
 ```
 
 ```bash
-# Register the task definition
+# Registrar la definición de tarea
 aws ecs register-task-definition --cli-input-json file://aws/backend-task-def.json
 ```
 
-### 8.6 — Create an Application Load Balancer
+### 8.6 — Crear un Balanceador de Carga (ALB)
 
 ```bash
-# Create ALB
+# Crear ALB
 aws elbv2 create-load-balancer \
   --name workshop-alb \
   --subnets <subnet-1> <subnet-2> \
   --security-groups <sg-id>
 
-# Create target groups for frontend and backend
+# Crear grupos de destino para frontend y backend
 aws elbv2 create-target-group \
   --name workshop-backend-tg \
   --protocol HTTP \
@@ -170,10 +170,10 @@ aws elbv2 create-target-group \
   --health-check-path /api/health
 ```
 
-### 8.7 — Create ECS Services
+### 8.7 — Crear Servicios ECS
 
 ```bash
-# Create the backend service
+# Crear el servicio del backend
 aws ecs create-service \
   --cluster workshop-cluster \
   --service-name backend-service \
@@ -184,65 +184,65 @@ aws ecs create-service \
   --load-balancers "targetGroupArn=<tg-arn>,containerName=backend,containerPort=5000"
 ```
 
-### 8.8 — Verify the Deployment
+### 8.8 — Verificar el Despliegue
 
 ```bash
-# Get the ALB DNS name
+# Obtener el nombre DNS del ALB
 aws elbv2 describe-load-balancers --names workshop-alb \
   --query 'LoadBalancers[0].DNSName' --output text
 
-# Test the health endpoint
+# Probar el endpoint de salud
 curl http://<ALB_DNS>/api/health
 
-# Check service status
+# Verificar el estado del servicio
 aws ecs describe-services \
   --cluster workshop-cluster \
   --services backend-service \
   --query 'services[0].{status:status,running:runningCount,desired:desiredCount}'
 ```
 
-### 8.9 — Clean Up AWS Resources
+### 8.9 — Limpiar Recursos de AWS
 
 ```bash
-# Delete ECS services
+# Eliminar servicios ECS
 aws ecs update-service --cluster workshop-cluster --service backend-service --desired-count 0
 aws ecs delete-service --cluster workshop-cluster --service backend-service
 
-# Delete cluster
+# Eliminar clúster
 aws ecs delete-cluster --cluster workshop-cluster
 
-# Delete RDS
+# Eliminar RDS
 aws rds delete-db-instance --db-instance-identifier workshop-db --skip-final-snapshot
 
-# Delete ECR repositories
+# Eliminar repositorios ECR
 aws ecr delete-repository --repository-name workshop/frontend --force
 aws ecr delete-repository --repository-name workshop/backend --force
 
-# Delete ALB and target groups
+# Eliminar ALB y grupos de destino
 aws elbv2 delete-load-balancer --load-balancer-arn <alb-arn>
 aws elbv2 delete-target-group --target-group-arn <tg-arn>
 ```
 
 ---
 
-## Key AWS Services Used
+## Servicios de AWS Utilizados
 
-| Service | Purpose |
-|---------|---------|
-| ECR | Docker image registry |
-| ECS + Fargate | Serverless container orchestration |
-| RDS | Managed MySQL database |
-| ALB | Load balancing and routing |
-| CloudWatch | Logging and monitoring |
-| VPC | Network isolation |
+| Servicio | Propósito |
+|----------|-----------|
+| ECR | Registro de imágenes Docker |
+| ECS + Fargate | Orquestación de contenedores serverless |
+| RDS | Base de datos MySQL administrada |
+| ALB | Balanceo de carga y enrutamiento |
+| CloudWatch | Logs y monitoreo |
+| VPC | Aislamiento de red |
 
 ---
 
-## Checkpoint
-You should be able to:
-- [ ] Push Docker images to Amazon ECR
-- [ ] Create an ECS cluster with Fargate
-- [ ] Deploy containers as ECS services
-- [ ] Connect to a managed RDS database
-- [ ] Set up an Application Load Balancer
-- [ ] Clean up all AWS resources
+## Verificación
+Deberías poder:
+- [ ] Subir imágenes Docker a Amazon ECR
+- [ ] Crear un clúster ECS con Fargate
+- [ ] Desplegar contenedores como servicios ECS
+- [ ] Conectar a una base de datos RDS administrada
+- [ ] Configurar un Balanceador de Carga (ALB)
+- [ ] Limpiar todos los recursos de AWS

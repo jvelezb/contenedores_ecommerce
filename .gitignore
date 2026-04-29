@@ -1,0 +1,13 @@
+# Archivos que no deben subirse al repositorio
+.env
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+node_modules/
+build.log
+db-backup.tar.gz
+*.egg-info/
+.DS_Store
+.vscode/

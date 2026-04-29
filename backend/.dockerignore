@@ -1,0 +1,9 @@
+# Archivos que no deben incluirse en la imagen Docker
+__pycache__
+*.pyc
+*.pyo
+.git
+.env
+.venv
+venv
+*.egg-info

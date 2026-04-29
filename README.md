@@ -48,6 +48,7 @@ Roles ──< Usuarios
 | 7 | Construcciones multi-etapa y optimización |
 | 8 | Despliegue en AWS (ECS con Fargate) |
 | 9 | Seguridad en Docker |
+| 10 | Infraestructura como Código con CloudFormation + CI/CD |
 
 ---
 

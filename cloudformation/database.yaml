@@ -1,0 +1,93 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Base de Datos: RDS MySQL 8.0 en Free Tier (db.t3.micro).
+  Desplegada en subnets privadas de base de datos con Multi-AZ deshabilitado.
+
+Parameters:
+  EnvironmentName:
+    Type: String
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  DatabaseSubnet1:
+    Type: AWS::EC2::Subnet::Id
+  DatabaseSubnet2:
+    Type: AWS::EC2::Subnet::Id
+  BackendSecurityGroup:
+    Type: AWS::EC2::SecurityGroup::Id
+  DBMasterPassword:
+    Type: String
+    NoEcho: true
+
+Resources:
+  # =============================================
+  # SUBNET GROUP (requerido por RDS)
+  # =============================================
+  DatabaseSubnetGroup:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupDescription: Subnets privadas para RDS MySQL
+      SubnetIds:
+        - !Ref DatabaseSubnet1
+        - !Ref DatabaseSubnet2
+      Tags:
+        - Key: Name
+          Value: !Sub "${EnvironmentName}-db-subnet-group"
+
+  # =============================================
+  # SECURITY GROUP para RDS
+  # =============================================
+  DatabaseSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Permite MySQL (3306) solo desde el backend
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 3306
+          ToPort: 3306
+          SourceSecurityGroupId: !Ref BackendSecurityGroup
+      Tags:
+        - Key: Name
+          Value: !Sub "${EnvironmentName}-rds-sg"
+
+  # =============================================
+  # RDS MySQL (Free Tier)
+  # =============================================
+  DatabaseInstance:
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Delete
+    Properties:
+      DBInstanceIdentifier: !Sub "${EnvironmentName}-mysql"
+      DBInstanceClass: db.t3.micro          # Free Tier elegible
+      Engine: mysql
+      EngineVersion: '8.0'
+      MasterUsername: root
+      MasterUserPassword: !Ref DBMasterPassword
+      DBName: ecommerce_practica
+      AllocatedStorage: 20                  # Free Tier: hasta 20 GB
+      StorageType: gp2
+      MultiAZ: false                        # Free Tier no soporta Multi-AZ
+      PubliclyAccessible: false
+      DBSubnetGroupName: !Ref DatabaseSubnetGroup
+      VPCSecurityGroups:
+        - !Ref DatabaseSecurityGroup
+      BackupRetentionPeriod: 7
+      DeletionProtection: false
+      Tags:
+        - Key: Name
+          Value: !Sub "${EnvironmentName}-mysql"
+        - Key: Environment
+          Value: !Ref EnvironmentName
+
+Outputs:
+  DatabaseEndpoint:
+    Description: Endpoint de conexión de RDS MySQL
+    Value: !GetAtt DatabaseInstance.Endpoint.Address
+
+  DatabasePort:
+    Description: Puerto de RDS MySQL
+    Value: !GetAtt DatabaseInstance.Endpoint.Port
+
+  DatabaseName:
+    Description: Nombre de la base de datos
+    Value: ecommerce_practica

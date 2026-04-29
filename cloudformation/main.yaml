@@ -1,0 +1,84 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Stack principal (nested) para la aplicación E-Commerce.
+  Despliega: Networking, Base de Datos (RDS MySQL) y Contenedores (ECS Fargate).
+
+Parameters:
+  EnvironmentName:
+    Type: String
+    Default: ecommerce
+    Description: Nombre del ambiente para etiquetar recursos
+
+  DBMasterPassword:
+    Type: String
+    NoEcho: true
+    MinLength: 8
+    Description: Contraseña del usuario root de MySQL RDS
+
+  BackendImageUri:
+    Type: String
+    Description: URI de la imagen Docker del backend en ECR (ej. 123456789.dkr.ecr.us-east-1.amazonaws.com/ecommerce-backend:latest)
+
+  FrontendImageUri:
+    Type: String
+    Description: URI de la imagen Docker del frontend en ECR
+
+  TemplatesBucketUrl:
+    Type: String
+    Description: URL del bucket S3 donde están los templates hijos (ej. https://s3.amazonaws.com/mi-bucket/cloudformation)
+
+Resources:
+  # --- Capa 1: Networking (VPC, Subnets, IGW, NAT, Route Tables) ---
+  NetworkingStack:
+    Type: AWS::CloudFormation::Stack
+    Properties:
+      TemplateURL: !Sub "${TemplatesBucketUrl}/networking.yaml"
+      Parameters:
+        EnvironmentName: !Ref EnvironmentName
+
+  # --- Capa 2: Base de Datos (RDS MySQL Free Tier) ---
+  DatabaseStack:
+    Type: AWS::CloudFormation::Stack
+    DependsOn: NetworkingStack
+    Properties:
+      TemplateURL: !Sub "${TemplatesBucketUrl}/database.yaml"
+      Parameters:
+        EnvironmentName: !Ref EnvironmentName
+        VpcId: !GetAtt NetworkingStack.Outputs.VpcId
+        DatabaseSubnet1: !GetAtt NetworkingStack.Outputs.DatabaseSubnet1
+        DatabaseSubnet2: !GetAtt NetworkingStack.Outputs.DatabaseSubnet2
+        BackendSecurityGroup: !GetAtt NetworkingStack.Outputs.BackendSecurityGroup
+        DBMasterPassword: !Ref DBMasterPassword
+
+  # --- Capa 3: Contenedores (ECS Fargate + ALB + Auto Scaling) ---
+  ContainersStack:
+    Type: AWS::CloudFormation::Stack
+    DependsOn: DatabaseStack
+    Properties:
+      TemplateURL: !Sub "${TemplatesBucketUrl}/containers.yaml"
+      Parameters:
+        EnvironmentName: !Ref EnvironmentName
+        VpcId: !GetAtt NetworkingStack.Outputs.VpcId
+        FrontendSubnet1: !GetAtt NetworkingStack.Outputs.FrontendSubnet1
+        FrontendSubnet2: !GetAtt NetworkingStack.Outputs.FrontendSubnet2
+        BackendSubnet1: !GetAtt NetworkingStack.Outputs.BackendSubnet1
+        BackendSubnet2: !GetAtt NetworkingStack.Outputs.BackendSubnet2
+        FrontendSecurityGroup: !GetAtt NetworkingStack.Outputs.FrontendSecurityGroup
+        BackendSecurityGroup: !GetAtt NetworkingStack.Outputs.BackendSecurityGroup
+        DatabaseEndpoint: !GetAtt DatabaseStack.Outputs.DatabaseEndpoint
+        DBMasterPassword: !Ref DBMasterPassword
+        BackendImageUri: !Ref BackendImageUri
+        FrontendImageUri: !Ref FrontendImageUri
+
+Outputs:
+  ApplicationUrl:
+    Description: URL del balanceador de carga (ALB) para acceder a la aplicación
+    Value: !GetAtt ContainersStack.Outputs.LoadBalancerUrl
+
+  DatabaseEndpoint:
+    Description: Endpoint de la base de datos RDS MySQL
+    Value: !GetAtt DatabaseStack.Outputs.DatabaseEndpoint
+
+  VpcId:
+    Description: ID de la VPC creada
+    Value: !GetAtt NetworkingStack.Outputs.VpcId

@@ -1,0 +1,37 @@
+# buildspec.yml — Usado por AWS CodeBuild
+# Construye las imágenes Docker, las sube a ECR y copia los templates de CloudFormation a S3.
+
+version: 0.2
+
+phases:
+  pre_build:
+    commands:
+      - echo ">>> Autenticando con ECR..."
+      - aws ecr get-login-password --region $AWS_DEFAULT_REGION | docker login --username AWS --password-stdin $AWS_ACCOUNT_ID.dkr.ecr.$AWS_DEFAULT_REGION.amazonaws.com
+
+  build:
+    commands:
+      - echo ">>> Construyendo imagen del backend..."
+      - docker build -t $BACKEND_REPO:latest -f backend/Dockerfile.prod backend/
+
+      - echo ">>> Construyendo imagen del frontend..."
+      - docker build -t $FRONTEND_REPO:latest frontend/
+
+      - echo ">>> Etiquetando imágenes para ECR..."
+      - docker tag $BACKEND_REPO:latest $AWS_ACCOUNT_ID.dkr.ecr.$AWS_DEFAULT_REGION.amazonaws.com/$BACKEND_REPO:latest
+      - docker tag $FRONTEND_REPO:latest $AWS_ACCOUNT_ID.dkr.ecr.$AWS_DEFAULT_REGION.amazonaws.com/$FRONTEND_REPO:latest
+
+  post_build:
+    commands:
+      - echo ">>> Subiendo imágenes a ECR..."
+      - docker push $AWS_ACCOUNT_ID.dkr.ecr.$AWS_DEFAULT_REGION.amazonaws.com/$BACKEND_REPO:latest
+      - docker push $AWS_ACCOUNT_ID.dkr.ecr.$AWS_DEFAULT_REGION.amazonaws.com/$FRONTEND_REPO:latest
+
+      - echo ">>> Subiendo templates de CloudFormation a S3..."
+      - aws s3 cp cloudformation/ s3://$TEMPLATES_BUCKET/cloudformation/ --recursive
+
+      - echo ">>> Build completado exitosamente."
+
+artifacts:
+  files:
+    - "**/*"

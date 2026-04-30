@@ -1,0 +1,272 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Pipeline de Base de Datos: Despliega RDS MySQL y ejecuta migraciones SQL.
+  Detecta cambios en database/ y aplica scripts de migración automáticamente.
+
+Parameters:
+  EnvironmentName:
+    Type: String
+    Default: ecommerce
+  GitHubOwner:
+    Type: String
+  GitHubRepo:
+    Type: String
+    Default: contenedores_ecommerce
+  GitHubBranch:
+    Type: String
+    Default: main
+  GitHubOAuthToken:
+    Type: String
+    NoEcho: true
+  DBMasterPassword:
+    Type: String
+    NoEcho: true
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  DatabaseSubnet1:
+    Type: AWS::EC2::Subnet::Id
+  DatabaseSubnet2:
+    Type: AWS::EC2::Subnet::Id
+  BackendSubnet1:
+    Type: AWS::EC2::Subnet::Id
+    Description: Subnet privada donde CodeBuild ejecutará las migraciones
+  BackendSecurityGroup:
+    Type: AWS::EC2::SecurityGroup::Id
+
+Resources:
+  # =============================================
+  # S3
+  # =============================================
+  ArtifactBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "${EnvironmentName}-db-artifacts-${AWS::AccountId}"
+      VersioningConfiguration:
+        Status: Enabled
+
+  # =============================================
+  # IAM
+  # =============================================
+  CodePipelineRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${EnvironmentName}-db-pipeline-role"
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: codepipeline.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: DBPipelinePolicy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: ["s3:*", "codebuild:*", "cloudformation:*", "iam:PassRole"]
+                Resource: "*"
+
+  CodeBuildRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${EnvironmentName}-db-build-role"
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: codebuild.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: DBBuildPolicy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: ["logs:*", "s3:*", "ec2:*", "rds:*", "secretsmanager:*"]
+                Resource: "*"
+
+  CloudFormationRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${EnvironmentName}-db-cfn-role"
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: cloudformation.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AdministratorAccess
+
+  # =============================================
+  # CODEBUILD — Migración de Base de Datos
+  # =============================================
+  DBMigrationProject:
+    Type: AWS::CodeBuild::Project
+    Properties:
+      Name: !Sub "${EnvironmentName}-db-migration"
+      ServiceRole: !GetAtt CodeBuildRole.Arn
+      Artifacts:
+        Type: CODEPIPELINE
+      VpcConfig:
+        VpcId: !Ref VpcId
+        Subnets:
+          - !Ref BackendSubnet1
+        SecurityGroupIds:
+          - !Ref BackendSecurityGroup
+      Environment:
+        Type: LINUX_CONTAINER
+        ComputeType: BUILD_GENERAL1_SMALL
+        Image: aws/codebuild/amazonlinux2-x86_64-standard:5.0
+        EnvironmentVariables:
+          - Name: DB_HOST
+            Value: !Sub "${EnvironmentName}-mysql.${AWS::Region}.rds.amazonaws.com"
+          - Name: DB_NAME
+            Value: ecommerce_practica
+          - Name: DB_USER
+            Value: root
+          - Name: DB_PASSWORD
+            Value: !Ref DBMasterPassword
+            Type: PLAINTEXT
+      Source:
+        Type: CODEPIPELINE
+        BuildSpec: |
+          version: 0.2
+          phases:
+            install:
+              commands:
+                - echo ">>> Instalando cliente MySQL..."
+                - yum install -y mysql
+            pre_build:
+              commands:
+                - echo ">>> Verificando conexión a la base de datos..."
+                - |
+                  for i in $(seq 1 30); do
+                    mysqladmin ping -h $DB_HOST -u $DB_USER -p"$DB_PASSWORD" --silent && break
+                    echo "Esperando a que MySQL esté listo... intento $i/30"
+                    sleep 10
+                  done
+            build:
+              commands:
+                - echo ">>> Verificando si la base de datos necesita inicialización..."
+                - |
+                  TABLE_COUNT=$(mysql -h $DB_HOST -u $DB_USER -p"$DB_PASSWORD" $DB_NAME -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='$DB_NAME';" 2>/dev/null || echo "0")
+                  echo "Tablas existentes: $TABLE_COUNT"
+                - |
+                  if [ "$TABLE_COUNT" = "0" ] || [ "$TABLE_COUNT" = "" ]; then
+                    echo ">>> Base de datos vacía. Ejecutando carga inicial..."
+                    mysql -h $DB_HOST -u $DB_USER -p"$DB_PASSWORD" $DB_NAME < database/ecommerce_practica.sql
+                    echo ">>> Esquema base cargado."
+
+                    echo ">>> Ejecutando procedimientos almacenados..."
+                    mysql -h $DB_HOST -u $DB_USER -p"$DB_PASSWORD" $DB_NAME -e "source database/programacion.sql" || echo "(programacion.sql completado con advertencias)"
+                    mysql -h $DB_HOST -u $DB_USER -p"$DB_PASSWORD" $DB_NAME -e "source database/dashboard_procedures.sql"
+                    echo ">>> Procedimientos almacenados cargados."
+                  else
+                    echo ">>> Base de datos ya tiene $TABLE_COUNT tablas."
+                    echo ">>> Buscando migraciones pendientes..."
+                  fi
+                - |
+                  if [ -d "database/migrations" ]; then
+                    echo ">>> Ejecutando scripts de migración..."
+                    # Crear tabla de control de migraciones si no existe
+                    mysql -h $DB_HOST -u $DB_USER -p"$DB_PASSWORD" $DB_NAME -e "
+                      CREATE TABLE IF NOT EXISTS _migrations (
+                        id INT AUTO_INCREMENT PRIMARY KEY,
+                        filename VARCHAR(255) NOT NULL UNIQUE,
+                        executed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                      );"
+
+                    # Ejecutar migraciones pendientes en orden
+                    for migration in $(ls database/migrations/*.sql 2>/dev/null | sort); do
+                      FILENAME=$(basename $migration)
+                      ALREADY_RUN=$(mysql -h $DB_HOST -u $DB_USER -p"$DB_PASSWORD" $DB_NAME -N -e "SELECT COUNT(*) FROM _migrations WHERE filename='$FILENAME';")
+                      if [ "$ALREADY_RUN" = "0" ]; then
+                        echo ">>> Ejecutando migración: $FILENAME"
+                        mysql -h $DB_HOST -u $DB_USER -p"$DB_PASSWORD" $DB_NAME < $migration
+                        mysql -h $DB_HOST -u $DB_USER -p"$DB_PASSWORD" $DB_NAME -e "INSERT INTO _migrations (filename) VALUES ('$FILENAME');"
+                        echo "    ✓ $FILENAME completado"
+                      else
+                        echo "    - $FILENAME ya fue ejecutado, saltando."
+                      fi
+                    done
+                  fi
+            post_build:
+              commands:
+                - echo ">>> Verificación final de la base de datos..."
+                - mysql -h $DB_HOST -u $DB_USER -p"$DB_PASSWORD" $DB_NAME -e "SHOW TABLES;"
+                - echo ">>> Migración completada exitosamente."
+
+  # =============================================
+  # PIPELINE DE BASE DE DATOS
+  # =============================================
+  DatabasePipeline:
+    Type: AWS::CodePipeline::Pipeline
+    Properties:
+      Name: !Sub "${EnvironmentName}-database-pipeline"
+      RoleArn: !GetAtt CodePipelineRole.Arn
+      ArtifactStore:
+        Type: S3
+        Location: !Ref ArtifactBucket
+      Stages:
+        - Name: Source
+          Actions:
+            - Name: GitHubSource
+              ActionTypeId:
+                Category: Source
+                Owner: ThirdParty
+                Provider: GitHub
+                Version: '1'
+              Configuration:
+                Owner: !Ref GitHubOwner
+                Repo: !Ref GitHubRepo
+                Branch: !Ref GitHubBranch
+                OAuthToken: !Ref GitHubOAuthToken
+              OutputArtifacts:
+                - Name: SourceOutput
+
+        - Name: DeployRDS
+          Actions:
+            - Name: CreateUpdateRDS
+              ActionTypeId:
+                Category: Deploy
+                Owner: AWS
+                Provider: CloudFormation
+                Version: '1'
+              Configuration:
+                ActionMode: CREATE_UPDATE
+                StackName: !Sub "${EnvironmentName}-database"
+                TemplatePath: SourceOutput::cloudformation/database.yaml
+                ParameterOverrides: !Sub |
+                  {
+                    "EnvironmentName": "${EnvironmentName}",
+                    "VpcId": "${VpcId}",
+                    "DatabaseSubnet1": "${DatabaseSubnet1}",
+                    "DatabaseSubnet2": "${DatabaseSubnet2}",
+                    "BackendSecurityGroup": "${BackendSecurityGroup}",
+                    "DBMasterPassword": "${DBMasterPassword}"
+                  }
+                RoleArn: !GetAtt CloudFormationRole.Arn
+                Capabilities: CAPABILITY_NAMED_IAM
+              InputArtifacts:
+                - Name: SourceOutput
+
+        - Name: RunMigrations
+          Actions:
+            - Name: MigrateDatabase
+              ActionTypeId:
+                Category: Build
+                Owner: AWS
+                Provider: CodeBuild
+                Version: '1'
+              Configuration:
+                ProjectName: !Ref DBMigrationProject
+              InputArtifacts:
+                - Name: SourceOutput
+
+Outputs:
+  PipelineUrl:
+    Value: !Sub "https://${AWS::Region}.console.aws.amazon.com/codesuite/codepipeline/pipelines/${DatabasePipeline}/view"

@@ -1,0 +1,624 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Observabilidad: CloudWatch Logs, Métricas, Alarmas, Dashboard y SNS.
+  Monitorea ECS Fargate (backend + frontend), ALB y RDS MySQL.
+
+Parameters:
+  EnvironmentName:
+    Type: String
+    Default: ecommerce
+
+  ECSClusterName:
+    Type: String
+    Description: Nombre del clúster ECS
+
+  BackendServiceName:
+    Type: String
+    Description: Nombre del servicio ECS del backend
+
+  FrontendServiceName:
+    Type: String
+    Description: Nombre del servicio ECS del frontend
+
+  LoadBalancerFullName:
+    Type: String
+    Description: Nombre completo del ALB (ej. app/ecommerce-alb/abc123)
+
+  BackendTargetGroupFullName:
+    Type: String
+    Description: Nombre completo del Target Group del backend
+
+  RDSInstanceIdentifier:
+    Type: String
+    Description: Identificador de la instancia RDS
+
+  AlertEmail:
+    Type: String
+    Description: Email para recibir alertas de CloudWatch
+
+Resources:
+  # =============================================
+  # SNS — Tópico para alertas
+  # =============================================
+  AlertTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub "${EnvironmentName}-alerts"
+      DisplayName: !Sub "[${EnvironmentName}] Alerta de Producción"
+
+  AlertSubscription:
+    Type: AWS::SNS::Subscription
+    Properties:
+      TopicArn: !Ref AlertTopic
+      Protocol: email
+      Endpoint: !Ref AlertEmail
+
+  # =============================================
+  # CLOUDWATCH LOGS — Grupos de logs
+  # =============================================
+  BackendLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/ecs/${EnvironmentName}/backend"
+      RetentionInDays: 30
+      Tags:
+        - Key: Service
+          Value: backend
+
+  FrontendLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/ecs/${EnvironmentName}/frontend"
+      RetentionInDays: 30
+      Tags:
+        - Key: Service
+          Value: frontend
+
+  ApplicationLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/app/${EnvironmentName}/application"
+      RetentionInDays: 60
+      Tags:
+        - Key: Service
+          Value: application
+
+  # =============================================
+  # METRIC FILTERS — Extraer métricas de los logs
+  # =============================================
+
+  # Contar errores 5xx en los logs del backend
+  Backend5xxMetricFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref BackendLogGroup
+      FilterPattern: '"HTTP/1" 5'
+      MetricTransformations:
+        - MetricNamespace: !Sub "${EnvironmentName}/Backend"
+          MetricName: Http5xxCount
+          MetricValue: "1"
+          DefaultValue: 0
+
+  # Contar errores 4xx en los logs del backend
+  Backend4xxMetricFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref BackendLogGroup
+      FilterPattern: '"HTTP/1" 4'
+      MetricTransformations:
+        - MetricNamespace: !Sub "${EnvironmentName}/Backend"
+          MetricName: Http4xxCount
+          MetricValue: "1"
+          DefaultValue: 0
+
+  # Detectar excepciones Python (Traceback)
+  BackendExceptionMetricFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref BackendLogGroup
+      FilterPattern: "Traceback"
+      MetricTransformations:
+        - MetricNamespace: !Sub "${EnvironmentName}/Backend"
+          MetricName: PythonExceptionCount
+          MetricValue: "1"
+          DefaultValue: 0
+
+  # Detectar conexiones fallidas a MySQL
+  BackendDBErrorMetricFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref BackendLogGroup
+      FilterPattern: '?"OperationalError" ?"Can\'t connect" ?"Connection refused" ?"Lost connection"'
+      MetricTransformations:
+        - MetricNamespace: !Sub "${EnvironmentName}/Backend"
+          MetricName: DatabaseErrorCount
+          MetricValue: "1"
+          DefaultValue: 0
+
+  # =============================================
+  # ALARMAS — Backend ECS
+  # =============================================
+
+  # CPU del backend > 80%
+  BackendCPUAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${EnvironmentName}-backend-cpu-high"
+      AlarmDescription: "CPU del backend supera el 80%"
+      Namespace: AWS/ECS
+      MetricName: CPUUtilization
+      Dimensions:
+        - Name: ClusterName
+          Value: !Ref ECSClusterName
+        - Name: ServiceName
+          Value: !Ref BackendServiceName
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: 80
+      ComparisonOperator: GreaterThanThreshold
+      AlarmActions:
+        - !Ref AlertTopic
+      OKActions:
+        - !Ref AlertTopic
+      TreatMissingData: breaching
+
+  # Memoria del backend > 85%
+  BackendMemoryAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${EnvironmentName}-backend-memory-high"
+      AlarmDescription: "Memoria del backend supera el 85%"
+      Namespace: AWS/ECS
+      MetricName: MemoryUtilization
+      Dimensions:
+        - Name: ClusterName
+          Value: !Ref ECSClusterName
+        - Name: ServiceName
+          Value: !Ref BackendServiceName
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: 85
+      ComparisonOperator: GreaterThanThreshold
+      AlarmActions:
+        - !Ref AlertTopic
+
+  # Tareas en ejecución del backend = 0 (servicio caído)
+  BackendRunningTasksAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${EnvironmentName}-backend-no-tasks"
+      AlarmDescription: "No hay tareas del backend en ejecución — servicio caído"
+      Namespace: AWS/ECS
+      MetricName: RunningTaskCount
+      Dimensions:
+        - Name: ClusterName
+          Value: !Ref ECSClusterName
+        - Name: ServiceName
+          Value: !Ref BackendServiceName
+      Statistic: Minimum
+      Period: 60
+      EvaluationPeriods: 2
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      AlarmActions:
+        - !Ref AlertTopic
+      TreatMissingData: breaching
+
+  # =============================================
+  # ALARMAS — ALB
+  # =============================================
+
+  # Errores 5xx del ALB > 10 en 5 minutos
+  ALB5xxAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${EnvironmentName}-alb-5xx-high"
+      AlarmDescription: "Más de 10 errores 5xx en el ALB en 5 minutos"
+      Namespace: AWS/ApplicationELB
+      MetricName: HTTPCode_Target_5XX_Count
+      Dimensions:
+        - Name: LoadBalancer
+          Value: !Ref LoadBalancerFullName
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 10
+      ComparisonOperator: GreaterThanThreshold
+      AlarmActions:
+        - !Ref AlertTopic
+      TreatMissingData: notBreaching
+
+  # Latencia del backend > 2 segundos
+  ALBLatencyAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${EnvironmentName}-alb-latency-high"
+      AlarmDescription: "Latencia promedio del backend supera 2 segundos"
+      Namespace: AWS/ApplicationELB
+      MetricName: TargetResponseTime
+      Dimensions:
+        - Name: LoadBalancer
+          Value: !Ref LoadBalancerFullName
+        - Name: TargetGroup
+          Value: !Ref BackendTargetGroupFullName
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: 2
+      ComparisonOperator: GreaterThanThreshold
+      AlarmActions:
+        - !Ref AlertTopic
+
+  # Targets saludables < 1
+  ALBUnhealthyAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${EnvironmentName}-alb-unhealthy-targets"
+      AlarmDescription: "No hay targets saludables en el backend"
+      Namespace: AWS/ApplicationELB
+      MetricName: UnHealthyHostCount
+      Dimensions:
+        - Name: LoadBalancer
+          Value: !Ref LoadBalancerFullName
+        - Name: TargetGroup
+          Value: !Ref BackendTargetGroupFullName
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 2
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      AlarmActions:
+        - !Ref AlertTopic
+
+  # =============================================
+  # ALARMAS — RDS MySQL
+  # =============================================
+
+  # CPU de RDS > 80%
+  RDSCPUAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${EnvironmentName}-rds-cpu-high"
+      AlarmDescription: "CPU de RDS MySQL supera el 80%"
+      Namespace: AWS/RDS
+      MetricName: CPUUtilization
+      Dimensions:
+        - Name: DBInstanceIdentifier
+          Value: !Ref RDSInstanceIdentifier
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 3
+      Threshold: 80
+      ComparisonOperator: GreaterThanThreshold
+      AlarmActions:
+        - !Ref AlertTopic
+
+  # Espacio libre en disco de RDS < 2 GB
+  RDSFreeStorageAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${EnvironmentName}-rds-storage-low"
+      AlarmDescription: "Espacio libre en disco de RDS menor a 2 GB"
+      Namespace: AWS/RDS
+      MetricName: FreeStorageSpace
+      Dimensions:
+        - Name: DBInstanceIdentifier
+          Value: !Ref RDSInstanceIdentifier
+      Statistic: Minimum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 2147483648  # 2 GB en bytes
+      ComparisonOperator: LessThanThreshold
+      AlarmActions:
+        - !Ref AlertTopic
+
+  # Conexiones a RDS > 50 (Free Tier tiene ~66 max)
+  RDSConnectionsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${EnvironmentName}-rds-connections-high"
+      AlarmDescription: "Conexiones a RDS MySQL superan 50 (cerca del límite Free Tier)"
+      Namespace: AWS/RDS
+      MetricName: DatabaseConnections
+      Dimensions:
+        - Name: DBInstanceIdentifier
+          Value: !Ref RDSInstanceIdentifier
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: 50
+      ComparisonOperator: GreaterThanThreshold
+      AlarmActions:
+        - !Ref AlertTopic
+
+  # =============================================
+  # ALARMAS — Métricas personalizadas de logs
+  # =============================================
+
+  # Excepciones Python > 5 en 5 minutos
+  BackendExceptionAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${EnvironmentName}-backend-exceptions"
+      AlarmDescription: "Más de 5 excepciones Python en 5 minutos"
+      Namespace: !Sub "${EnvironmentName}/Backend"
+      MetricName: PythonExceptionCount
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 5
+      ComparisonOperator: GreaterThanThreshold
+      AlarmActions:
+        - !Ref AlertTopic
+      TreatMissingData: notBreaching
+
+  # Errores de conexión a BD > 3 en 5 minutos
+  BackendDBErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub "${EnvironmentName}-backend-db-errors"
+      AlarmDescription: "Más de 3 errores de conexión a MySQL en 5 minutos"
+      Namespace: !Sub "${EnvironmentName}/Backend"
+      MetricName: DatabaseErrorCount
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 3
+      ComparisonOperator: GreaterThanThreshold
+      AlarmActions:
+        - !Ref AlertTopic
+      TreatMissingData: notBreaching
+
+  # =============================================
+  # DASHBOARD
+  # =============================================
+  EcommerceDashboard:
+    Type: AWS::CloudWatch::Dashboard
+    Properties:
+      DashboardName: !Sub "${EnvironmentName}-dashboard"
+      DashboardBody: !Sub |
+        {
+          "widgets": [
+            {
+              "type": "text",
+              "x": 0, "y": 0, "width": 24, "height": 1,
+              "properties": {
+                "markdown": "# 🛒 ${EnvironmentName} — Panel de Monitoreo de Producción"
+              }
+            },
+            {
+              "type": "text",
+              "x": 0, "y": 1, "width": 24, "height": 1,
+              "properties": {
+                "markdown": "## 📦 Backend (ECS Fargate)"
+              }
+            },
+            {
+              "type": "metric",
+              "x": 0, "y": 2, "width": 8, "height": 6,
+              "properties": {
+                "title": "Backend — CPU %",
+                "metrics": [
+                  ["AWS/ECS", "CPUUtilization", "ClusterName", "${ECSClusterName}", "ServiceName", "${BackendServiceName}", {"stat": "Average", "color": "#ff9900"}]
+                ],
+                "view": "timeSeries",
+                "period": 60,
+                "yAxis": {"left": {"min": 0, "max": 100}},
+                "annotations": {
+                  "horizontal": [{"label": "Alarma", "value": 80, "color": "#d13212"}]
+                }
+              }
+            },
+            {
+              "type": "metric",
+              "x": 8, "y": 2, "width": 8, "height": 6,
+              "properties": {
+                "title": "Backend — Memoria %",
+                "metrics": [
+                  ["AWS/ECS", "MemoryUtilization", "ClusterName", "${ECSClusterName}", "ServiceName", "${BackendServiceName}", {"stat": "Average", "color": "#1f77b4"}]
+                ],
+                "view": "timeSeries",
+                "period": 60,
+                "yAxis": {"left": {"min": 0, "max": 100}},
+                "annotations": {
+                  "horizontal": [{"label": "Alarma", "value": 85, "color": "#d13212"}]
+                }
+              }
+            },
+            {
+              "type": "metric",
+              "x": 16, "y": 2, "width": 8, "height": 6,
+              "properties": {
+                "title": "Backend — Tareas en Ejecución",
+                "metrics": [
+                  ["AWS/ECS", "RunningTaskCount", "ClusterName", "${ECSClusterName}", "ServiceName", "${BackendServiceName}", {"stat": "Average", "color": "#2ca02c"}],
+                  ["AWS/ECS", "DesiredTaskCount", "ClusterName", "${ECSClusterName}", "ServiceName", "${BackendServiceName}", {"stat": "Average", "color": "#aec7e8"}]
+                ],
+                "view": "timeSeries",
+                "period": 60
+              }
+            },
+            {
+              "type": "text",
+              "x": 0, "y": 8, "width": 24, "height": 1,
+              "properties": {
+                "markdown": "## 🌐 Application Load Balancer"
+              }
+            },
+            {
+              "type": "metric",
+              "x": 0, "y": 9, "width": 8, "height": 6,
+              "properties": {
+                "title": "ALB — Peticiones por Minuto",
+                "metrics": [
+                  ["AWS/ApplicationELB", "RequestCount", "LoadBalancer", "${LoadBalancerFullName}", {"stat": "Sum", "color": "#ff9900"}]
+                ],
+                "view": "timeSeries",
+                "period": 60
+              }
+            },
+            {
+              "type": "metric",
+              "x": 8, "y": 9, "width": 8, "height": 6,
+              "properties": {
+                "title": "ALB — Latencia (segundos)",
+                "metrics": [
+                  ["AWS/ApplicationELB", "TargetResponseTime", "LoadBalancer", "${LoadBalancerFullName}", "TargetGroup", "${BackendTargetGroupFullName}", {"stat": "Average", "color": "#1f77b4"}],
+                  ["...", {"stat": "p99", "color": "#d62728"}]
+                ],
+                "view": "timeSeries",
+                "period": 60,
+                "annotations": {
+                  "horizontal": [{"label": "Alarma 2s", "value": 2, "color": "#d13212"}]
+                }
+              }
+            },
+            {
+              "type": "metric",
+              "x": 16, "y": 9, "width": 8, "height": 6,
+              "properties": {
+                "title": "ALB — Errores HTTP",
+                "metrics": [
+                  ["AWS/ApplicationELB", "HTTPCode_Target_5XX_Count", "LoadBalancer", "${LoadBalancerFullName}", {"stat": "Sum", "color": "#d62728", "label": "5xx"}],
+                  ["AWS/ApplicationELB", "HTTPCode_Target_4XX_Count", "LoadBalancer", "${LoadBalancerFullName}", {"stat": "Sum", "color": "#ff7f0e", "label": "4xx"}],
+                  ["AWS/ApplicationELB", "HTTPCode_Target_2XX_Count", "LoadBalancer", "${LoadBalancerFullName}", {"stat": "Sum", "color": "#2ca02c", "label": "2xx"}]
+                ],
+                "view": "timeSeries",
+                "period": 60
+              }
+            },
+            {
+              "type": "text",
+              "x": 0, "y": 15, "width": 24, "height": 1,
+              "properties": {
+                "markdown": "## 🗄️ Base de Datos (RDS MySQL)"
+              }
+            },
+            {
+              "type": "metric",
+              "x": 0, "y": 16, "width": 8, "height": 6,
+              "properties": {
+                "title": "RDS — CPU %",
+                "metrics": [
+                  ["AWS/RDS", "CPUUtilization", "DBInstanceIdentifier", "${RDSInstanceIdentifier}", {"stat": "Average", "color": "#ff9900"}]
+                ],
+                "view": "timeSeries",
+                "period": 60,
+                "yAxis": {"left": {"min": 0, "max": 100}},
+                "annotations": {
+                  "horizontal": [{"label": "Alarma", "value": 80, "color": "#d13212"}]
+                }
+              }
+            },
+            {
+              "type": "metric",
+              "x": 8, "y": 16, "width": 8, "height": 6,
+              "properties": {
+                "title": "RDS — Conexiones Activas",
+                "metrics": [
+                  ["AWS/RDS", "DatabaseConnections", "DBInstanceIdentifier", "${RDSInstanceIdentifier}", {"stat": "Maximum", "color": "#9467bd"}]
+                ],
+                "view": "timeSeries",
+                "period": 60,
+                "annotations": {
+                  "horizontal": [{"label": "Alarma 50", "value": 50, "color": "#d13212"}]
+                }
+              }
+            },
+            {
+              "type": "metric",
+              "x": 16, "y": 16, "width": 8, "height": 6,
+              "properties": {
+                "title": "RDS — Espacio Libre (GB)",
+                "metrics": [
+                  ["AWS/RDS", "FreeStorageSpace", "DBInstanceIdentifier", "${RDSInstanceIdentifier}", {"stat": "Minimum", "color": "#2ca02c"}]
+                ],
+                "view": "timeSeries",
+                "period": 300,
+                "yAxis": {"left": {"min": 0}},
+                "annotations": {
+                  "horizontal": [{"label": "Alarma 2GB", "value": 2147483648, "color": "#d13212"}]
+                }
+              }
+            },
+            {
+              "type": "text",
+              "x": 0, "y": 22, "width": 24, "height": 1,
+              "properties": {
+                "markdown": "## ⚠️ Métricas Personalizadas (desde Logs)"
+              }
+            },
+            {
+              "type": "metric",
+              "x": 0, "y": 23, "width": 12, "height": 6,
+              "properties": {
+                "title": "Excepciones Python + Errores de BD",
+                "metrics": [
+                  ["${EnvironmentName}/Backend", "PythonExceptionCount", {"stat": "Sum", "color": "#d62728", "label": "Excepciones Python"}],
+                  ["${EnvironmentName}/Backend", "DatabaseErrorCount", {"stat": "Sum", "color": "#ff7f0e", "label": "Errores MySQL"}]
+                ],
+                "view": "timeSeries",
+                "period": 300
+              }
+            },
+            {
+              "type": "metric",
+              "x": 12, "y": 23, "width": 12, "height": 6,
+              "properties": {
+                "title": "Errores HTTP en Logs del Backend",
+                "metrics": [
+                  ["${EnvironmentName}/Backend", "Http5xxCount", {"stat": "Sum", "color": "#d62728", "label": "5xx en logs"}],
+                  ["${EnvironmentName}/Backend", "Http4xxCount", {"stat": "Sum", "color": "#ff7f0e", "label": "4xx en logs"}]
+                ],
+                "view": "timeSeries",
+                "period": 300
+              }
+            },
+            {
+              "type": "text",
+              "x": 0, "y": 29, "width": 24, "height": 1,
+              "properties": {
+                "markdown": "## 📋 Estado de Alarmas"
+              }
+            },
+            {
+              "type": "alarm",
+              "x": 0, "y": 30, "width": 24, "height": 3,
+              "properties": {
+                "title": "Todas las Alarmas",
+                "alarms": [
+                  "${BackendCPUAlarm.Arn}",
+                  "${BackendMemoryAlarm.Arn}",
+                  "${BackendRunningTasksAlarm.Arn}",
+                  "${ALB5xxAlarm.Arn}",
+                  "${ALBLatencyAlarm.Arn}",
+                  "${ALBUnhealthyAlarm.Arn}",
+                  "${RDSCPUAlarm.Arn}",
+                  "${RDSFreeStorageAlarm.Arn}",
+                  "${RDSConnectionsAlarm.Arn}",
+                  "${BackendExceptionAlarm.Arn}",
+                  "${BackendDBErrorAlarm.Arn}"
+                ]
+              }
+            }
+          ]
+        }
+
+Outputs:
+  DashboardUrl:
+    Description: URL del dashboard de CloudWatch
+    Value: !Sub "https://${AWS::Region}.console.aws.amazon.com/cloudwatch/home?region=${AWS::Region}#dashboards:name=${EnvironmentName}-dashboard"
+
+  AlertTopicArn:
+    Description: ARN del tópico SNS para alertas
+    Value: !Ref AlertTopic
+
+  BackendLogGroupName:
+    Description: Nombre del grupo de logs del backend
+    Value: !Ref BackendLogGroup
+
+  FrontendLogGroupName:
+    Description: Nombre del grupo de logs del frontend
+    Value: !Ref FrontendLogGroup
